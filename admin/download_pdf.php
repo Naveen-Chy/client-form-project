@@ -1,0 +1,161 @@
+<?php
+require '../config/db.php';
+require '../assets/vendor/tcpdf/tcpdf.php';
+
+$id = $_GET['id'] ?? 0;
+$stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
+$stmt->execute([$id]);
+$user = $stmt->fetch();
+
+if (!$user) die('Record not found');
+
+$baseURL = "https://clientform.lockyourtrip.com/"; // base URL for media links
+
+// create TCPDF
+$pdf = new TCPDF('P', 'mm', 'A4', true, 'UTF-8', false);
+$pdf->SetCreator('Client Form Generator');
+$pdf->SetAuthor('Bulls Travelism Pvt Ltd');
+$pdf->SetTitle('Client Information Form');
+$pdf->SetMargins(18, 18, 18);
+$pdf->SetAutoPageBreak(false, 0);
+$pdf->AddPage();
+$pdf->SetFont('dejavusans', '', 11);
+
+// Build HTML content
+$html = '
+<style>
+body { font-family: helvetica, sans-serif; font-size: 11pt; color: #000; }
+.page-title {
+  font-family: dejavusans, helvetica;
+  color: #0d6efd;
+  font-weight: 700;
+  font-size: 20pt;
+  text-align: center;
+  margin-bottom: 6px;
+}
+.title-underline {
+  width: 100%;
+  height: 3px;
+  background: linear-gradient(90deg, rgba(13,110,253,1) 0%, rgba(13,110,253,0.6) 100%);
+  margin-bottom: 10px;
+}
+.main-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5pt;
+  color: #222;
+}
+.section-row td {
+  background-color: #e9f2ff;
+  color: #0d6efd;
+  font-weight: 700;
+  padding: 6px 8px;
+  border: 1px solid #cfdff8;
+}
+.main-table td {
+  border: 1px solid #ddd;
+  padding: 6px 8px !important;
+  vertical-align: top;
+}
+.label {
+  width: 36%;
+  background-color: #f8f9fb;
+  font-weight: 600;
+}
+.value {
+  width: 64%;
+}
+a.media-link {
+  color: #0d6efd;
+  text-decoration: underline;
+  font-weight: 500;
+}
+</style>
+
+<div class="page-title">Client Information Form</div>
+<div class="title-underline"></div>
+
+<table class="main-table">
+<tr class="section-row"><td colspan="2">Personal Details</td></tr>
+<tr><td class="label">Your Name</td><td class="value">' . htmlspecialchars($user['client_name']) . '</td></tr>
+<tr><td class="label">Father\'s Name</td><td class="value">' . htmlspecialchars($user['father_name']) . '</td></tr>
+<tr><td class="label">Date of Birth</td><td class="value">' . htmlspecialchars($user['dob']) . '</td></tr>
+<tr><td class="label">Region / Country</td><td class="value">' . htmlspecialchars($user['country']) . '</td></tr>
+<tr><td class="label">City</td><td class="value">' . htmlspecialchars($user['city']) . '</td></tr>
+<tr><td class="label">Address</td><td class="value">' . nl2br(htmlspecialchars($user['address'])) . '</td></tr>
+
+<tr class="section-row"><td colspan="2">Uploaded Media</td></tr>
+<tr><td class="label">Uploaded Images</td><td class="value">';
+  
+// ✅ FIXED IMAGE LINKS
+if (!empty($user['image_path'])) {
+    $images = explode(',', $user['image_path']);
+    foreach ($images as $index => $img) {
+        $imgTrim = trim($img);
+        $imgTrim = str_replace(['"', "'", '[', ']', ' '], '', $imgTrim);
+        $imgURL = htmlspecialchars($baseURL . 'assets/uploads/images/' . basename($imgTrim));
+        $html .= '<a class="media-link" href="' . $imgURL . '" target="_blank">Image ' . ($index + 1) . '</a><br>';
+    }
+} else {
+    $html .= 'No Images Uploaded.';
+}
+$html .= '</td></tr>';
+
+// ✅ FIXED VIDEO LINKS
+$html .= '<tr><td class="label">Uploaded Videos</td><td class="value">';
+if (!empty($user['video_path'])) {
+    $videos = explode(',', $user['video_path']);
+    foreach ($videos as $index => $vid) {
+        $vidTrim = trim($vid);
+        $vidTrim = str_replace(['"', "'", '[', ']', ' '], '', $vidTrim);
+        $vidURL = htmlspecialchars($baseURL . 'assets/uploads/videos/' . basename($vidTrim));
+        $html .= '<a class="media-link" href="' . $vidURL . '" target="_blank">Video ' . ($index + 1) . '</a><br>';
+    }
+} else {
+    $html .= 'No Videos Uploaded.';
+}
+$html .= '</td></tr>';
+
+$html .= '
+<tr>
+  <td class="label">System IP Address</td>
+  <td class="value">' . htmlspecialchars($user['ip_address'] ?? 'N/A') . '</td>
+</tr>
+<tr class="section-row">
+  <td colspan="2">Client Signature</td>
+</tr>
+</table>';
+
+// Write HTML
+$pdf->writeHTML($html, true, false, true, false, '');
+
+// === Client Signature image below table ===
+$sigRelativePath = $user['signature'];
+$sigFullPath = "../" . ltrim($sigRelativePath, '/');
+
+// reduced spacing
+$pdf->Ln(4);
+
+if (!empty($user['signature']) && file_exists($sigFullPath)) {
+    $imgWidth = 150; // reduced size for fit
+    $pageWidth = $pdf->getPageWidth();
+    $leftMargin = $pdf->getMargins()['left'];
+    $rightMargin = $pdf->getMargins()['right'];
+    $usableWidth = $pageWidth - $leftMargin - $rightMargin;
+    if ($imgWidth > $usableWidth) $imgWidth = $usableWidth;
+    $x = $leftMargin + (($usableWidth - $imgWidth) / 2);
+    $y = $pdf->GetY();
+    $pdf->Image($sigFullPath, $x, $y, $imgWidth, 0, '', '', '', false, 300, '', false, false, 0);
+} else {
+    $pdf->SetFont('dejavusans', '', 10);
+    $pdf->Cell(0, 6, 'Signature not available', 0, 1, 'C');
+}
+
+// Footer (bottom fixed)
+$pdf->SetY(282);
+$pdf->SetFont('dejavusans', '', 8);
+$pdf->Cell(0, 6, 'Generated by Bulls Travelism Pvt Ltd - ' . date('d-m-Y'), 0, 0, 'C');
+
+// Output PDF
+$pdf->Output("Client_Form_{$id}.pdf", 'D');
+?>
